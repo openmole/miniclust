@@ -40,7 +40,7 @@ object Service:
     trashDirectory: File,
     random: Random) =
     val longMinio = Minio.withTimeout(minio, 60)
-    val removeRandom = Random(random.nextLong)
+    val removeRandom = Random(random.nextLong())
 
     val s1 =
       Cron.seconds(24 * 60 * 60, startDelay = Some(random.nextInt(24 * 60 * 60))): () =>

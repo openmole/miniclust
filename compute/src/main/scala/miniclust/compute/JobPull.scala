@@ -7,7 +7,6 @@ import java.io.FileNotFoundException
 import java.time.{Duration, Instant, ZonedDateTime}
 import java.util.concurrent.Executors
 import scala.util.*
-import gears.async.*
 import gears.async.default.given
 import miniclust.compute.JobPull.RunningJob.{name, path}
 import miniclust.compute.tool.{Background, Cron, IdleBucketList, TimeCache, UsageHistory}

@@ -26,8 +26,8 @@ lazy val compute = project
     name := "compute",
     libraryDependencies += "com.github.pathikrit" %% "better-files" % "3.9.2",
     libraryDependencies += "io.circe" %% "circe-yaml" % "0.16.1",
-    libraryDependencies += "ch.epfl.lamp" %% "gears" % "0.2.0",
-    libraryDependencies += "com.github.ben-manes.caffeine" % "caffeine" % "3.2.3",
+    libraryDependencies += "ch.epfl.lamp" %% "gears" % "0.3.1",
+    libraryDependencies += "com.github.ben-manes.caffeine" % "caffeine" % "3.3.1",
     libraryDependencies += "org.scalameta" %% "munit" % "1.0.0" % Test
   )
   .dependsOn(message)
@@ -38,9 +38,9 @@ lazy val message = project
   .settings(
     name := "message",
     scalaVersion := scalaLTSVersion,
-    libraryDependencies += "software.amazon.awssdk" % "s3" % "2.46.17",
-    libraryDependencies += "software.amazon.awssdk" % "apache-client" % "2.46.17",
-    libraryDependencies += "commons-codec" % "commons-codec" % "1.22.0",
+    libraryDependencies += "software.amazon.awssdk" % "s3" % "2.59.8",
+    libraryDependencies += "software.amazon.awssdk" % "apache-client" % "2.59.8",
+    libraryDependencies += "commons-codec" % "commons-codec" % "1.23.0",
     libraryDependencies += "org.typelevel"  %% "squants"  % "1.8.3",
     libraryDependencies += "io.circe" %% "circe-generic" % circeVersion,
     libraryDependencies += "io.circe" %% "circe-parser" % circeVersion,
@@ -66,15 +66,15 @@ lazy val documentation = project
       "VERSION" -> version.value,
       "SCALA_VERSION" -> scalaVersion.value,
     ),
-    libraryDependencies += "com.softwaremill.sttp.apispec" %% "jsonschema-circe" % "0.11.10",
-    libraryDependencies += "com.softwaremill.sttp.tapir" %% "tapir-apispec-docs" % "1.13.9"
+    libraryDependencies += "com.softwaremill.sttp.apispec" %% "jsonschema-circe" % "0.12.1",
+    libraryDependencies += "com.softwaremill.sttp.tapir" %% "tapir-apispec-docs" % "1.14.1"
   ) dependsOn message
 
 //val prefix = "/opt/docker/application/"
 lazy val application = project.in(file("application")) dependsOn(compute) enablePlugins (JavaServerAppPackaging, DockerPlugin) settings(
-  libraryDependencies += "com.github.scopt" %% "scopt" % "4.1.0",
-  libraryDependencies += "org.slf4j" % "slf4j-api" % "2.0.17",
-  libraryDependencies += "org.slf4j" % "slf4j-nop" % "2.0.17",
+  libraryDependencies += "com.github.scopt" %% "scopt" % "4.2.0",
+  libraryDependencies += "org.slf4j" % "slf4j-api" % "2.0.20",
+  libraryDependencies += "org.slf4j" % "slf4j-nop" % "2.0.20",
   Docker / daemonUser := "miniclust",
   dockerCommands :=
     {

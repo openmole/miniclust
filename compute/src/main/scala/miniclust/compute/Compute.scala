@@ -143,12 +143,12 @@ object Compute:
     try
       config.sudo match
         case None =>
-          ProcessUtil.createProcess(Seq("nice", "-n", "5", "bash", "-c", command), jobDirectory(id), out, err, config.sudo)
+          ProcessUtil.createProcess(id, Seq("nice", "-n", "5", "bash", "-c", command), jobDirectory(id), out, err, config.sudo)
         case Some(sudo) =>
           import scala.sys.process.*
           ProcessUtil.chown(jobDirectory(id).pathAsString, Some(sudo)).!
           val fullCommand = s"sudo -u $sudo -- $command"
-          ProcessUtil.createProcess(Seq("nice", "-n", "5", "bash", "-c", fullCommand), jobDirectory(id), out, err, config.sudo)
+          ProcessUtil.createProcess(id, Seq("nice", "-n", "5", "bash", "-c", fullCommand), jobDirectory(id), out, err, config.sudo)
 
     catch
       case e: Exception =>
@@ -270,12 +270,61 @@ object Compute:
       Compute.moveBaseDirecotryToTrash(job.id)
 
 
-
 object ProcessUtil:
   import java.io.PrintStream
   import scala.jdk.CollectionConverters.*
 
   val logger = Logger.getLogger(getClass.getName)
+
+  object CGroup:
+
+    def apply(id: String, base: String = "/sys/fs/cgroup/miniclust"): CGroup =
+      val p = File(s"$base/$id")
+
+      if p.exists()
+      then throw new IllegalStateException(s"Cgroup $p is not empty")
+
+      p.toJava.mkdirs()
+      CGroup(p)
+
+    def add(cgroup: CGroup, pid: Long) =
+      (cgroup.path / "cgroup.procs").write(pid.toString)
+
+    def terminate(cgroup: CGroup, grace: Int = 30, timeout: Int = 30): Unit =
+
+      if !cgroup.path.exists() then return
+
+      val pids = (cgroup.path / "cgroup.procs").lines.flatMap(_.trim.toLongOption)
+
+      pids.foreach: pid =>
+        ProcessHandle.of(pid).ifPresent(_.destroy())
+
+      if !awaitEmpty(cgroup, grace)
+      then (cgroup.path / "cgroup.kill").write("1")
+
+      if !awaitEmpty(cgroup, timeout)
+      then throw new IllegalStateException(s"Unable to terminate cgroup $cgroup")
+      else cgroup.path.delete()
+    
+
+    def awaitEmpty(cgroup: CGroup, timeout: Int) =
+      val events = cgroup.path / "cgroup.events"
+      val deadline = System.currentTimeMillis() + timeout * 1000
+
+      def populated: Boolean =
+        if !events.exists()
+        then false
+        else
+          events.lines()
+            .find(_.startsWith("populated "))
+            .exists(_.endsWith("1"))
+
+      while populated && System.currentTimeMillis() < deadline
+      do Thread.sleep(10)
+
+      !populated
+
+  case class CGroup(path: File)
 
   def sudo(user: Option[String])(cmd: String) =
     user match
@@ -288,66 +337,24 @@ object ProcessUtil:
       case Some(user) => s"sh -c 'sudo safe-wrapper chown $recursiveFlag $user:$user $path'"
       case None => s"sh -c 'sudo safe-wrapper chown $recursiveFlag $$(whoami):$$(whoami) $path'"
 
-  class MyProcess(process: Process, user: Option[String]):
+  class MyProcess(process: Process, user: Option[String], cgroup: CGroup):
     def isAlive: Boolean = process.isAlive
     def pid: Long = process.pid()
-    def dispose(): Unit =
-      val killCommand =
-        val killAll =
-          """
-            |kill_tree() {
-            |  local pid="$1"
-            |  local timeout=30
-            |  local elapsed=0
-            |
-            |  local children
-            |  children=$(ps -eo pid=,ppid= | awk -v p="$pid" "
-            |    {
-            |      pid[\$1] = \$2
-            |    }
-            |    END {
-            |      for (i in pid) {
-            |        ppid = pid[i]
-            |        while (ppid && ppid != p) {
-            |          ppid = pid[ppid]
-            |        }
-            |        if (ppid == p) {
-            |          print i
-            |        }
-            |      }
-            |    }")
-            |
-            |  for child in $children; do
-            |    kill -TERM "$child" 2>/dev/null
-            |  done
-            |
-            |  kill -TERM "$pid" 2>/dev/null
-            |
-            |  while ps -p "$pid" > /dev/null; do
-            |    if [ "$elapsed" -ge "$timeout" ]; then
-            |      kill -KILL "$pid" 2>/dev/null
-            |      break
-            |    fi
-            |    sleep 1
-            |    ((elapsed++))
-            |  done
-            |}
-            |
-            |kill_tree "$1"
-            |""".stripMargin
-
-        sudo(user)(s"bash -c '$killAll' bash ${process.pid()}")
-
-      import scala.sys.process.*
-      logger.info(s"Killing process ${process.pid()}")
-      killCommand.!
+    def dispose(): Unit = CGroup.terminate(cgroup)
 
     def exitValue: Int = process.exitValue()
 
-  def createProcess(command: Seq[String], workDirectory: File, out: Option[File], err: Option[File], user: Option[String]): MyProcess =
+  def createProcess(id: String, command: Seq[String], workDirectory: File, out: Option[File], err: Option[File], user: Option[String]): MyProcess =
     val runtime = Runtime.getRuntime
 
-    val builder = new ProcessBuilder(command*)
+    val launcher = Seq(
+      "bash",
+      "-c",
+      """IFS= read -r _ || exit 125; exec "$@"""",
+      "miniclust-launcher"
+    )
+
+    val builder = new ProcessBuilder(launcher ++ command*)
     builder.directory(workDirectory.toJava)
 
     out match
@@ -359,7 +366,22 @@ object ProcessUtil:
       case None => builder.redirectError(ProcessBuilder.Redirect.DISCARD)
 
     val p = builder.start()
-    MyProcess(p, user)
+
+    val cgroup = CGroup(id)
+    try
+      CGroup.add(cgroup, p.pid())
+
+      // Release launcher
+      p.getOutputStream.write('\n')
+      p.getOutputStream.flush()
+      p.getOutputStream.close()
+
+      MyProcess(p, user, cgroup)
+    catch
+    case e: Throwable =>
+      p.destroyForcibly()
+      p.waitFor()
+      throw e
 
   // In KB
   def diskUsage(f: File, user: Option[String]) =
